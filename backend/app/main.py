@@ -1,0 +1,93 @@
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .config import get_settings
+from .database import get_db
+from .models import User
+from .schemas import LoginInput, MessageOutput, RegisterInput, UserOutput
+from .security import decode_access_token, hash_password, make_access_token, verify_password
+
+settings = get_settings()
+app = FastAPI(title="LedgerSplit API", version="0.2.0", description="Week 2: expense CRUD, dashboard, first groups and equal splits")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.frontend_origin],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Content-Type"],
+)
+COOKIE_NAME = "ledgersplit_session"
+
+
+def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    token = request.cookies.get(COOKIE_NAME)
+    user_id = decode_access_token(token) if token else None
+    if user_id is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Invalid session")
+    return user
+
+
+def set_session_cookie(response: Response, user_id: int) -> None:
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=make_access_token(user_id),
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
+        max_age=settings.token_expire_minutes * 60,
+        path="/",
+    )
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "service": "ledgersplit"}
+
+
+@app.post("/api/auth/register", response_model=UserOutput, status_code=201)
+def register(data: RegisterInput, response: Response, db: Session = Depends(get_db)):
+    email = str(data.email).lower()
+    if db.scalar(select(User).where(User.email == email)):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Email already registered")
+    user = User(name=data.name.strip(), email=email, password_hash=hash_password(data.password))
+    if not user.name:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Name must not be blank")
+    db.add(user)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        # Defensive fallback for uniqueness races without leaking data.
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="Could not register this email")
+    db.refresh(user)
+    set_session_cookie(response, user.id)
+    return user
+
+
+@app.post("/api/auth/login", response_model=UserOutput)
+def login(data: LoginInput, response: Response, db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.email == str(data.email).lower()))
+    if not user or not verify_password(data.password, user.password_hash):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+    set_session_cookie(response, user.id)
+    return user
+
+
+@app.get("/api/auth/me", response_model=UserOutput)
+def me(user: User = Depends(current_user)):
+    return user
+
+
+@app.post("/api/auth/logout", response_model=MessageOutput)
+def logout(response: Response):
+    response.delete_cookie(COOKIE_NAME, path="/", secure=settings.cookie_secure, samesite=settings.cookie_samesite)
+    return {"message": "Logged out"}
+
+
+from .week2 import create_router
+app.include_router(create_router(current_user))

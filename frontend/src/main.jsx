@@ -1,6 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createDemo } from './demo.js';
 import './style.css';
+
+const demo = createDemo(window.sessionStorage);
+const SECTIONS = [['dashboard', 'Overview'], ['expenses', 'Expenses'], ['groups', 'Groups']];
 
 const api = async (path, options = {}) => {
   const response = await fetch(`/api${path}`, {
@@ -29,7 +33,9 @@ const shiftMonth = (ym, delta) => { const [y,m] = ym.split('-').map(Number); con
 function App() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [mode, setMode] = useState('signup');
+  const [mode, setMode] = useState('demo');
+  const [demoMode, setDemoMode] = useState(false);
+  const [demoName, setDemoName] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -46,6 +52,10 @@ function App() {
   const [notice, setNotice] = useState('');
   const [tab, setTab] = useState('dashboard');
   const [filter, setFilter] = useState('all');
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const requestVersion = useRef(0);
+  const amountInput = useRef(null);
+  const request = demoMode ? demo.request : api;
 
   // Notices are confirmations, not persistent state: fade them out.
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(t); }, [notice]);
@@ -64,13 +74,69 @@ function App() {
   };
 
   const loadData = async (selectedMonth = month) => {
+    const version = ++requestVersion.current;
     const [nextExpenses, nextGroups, nextDashboard] = await Promise.all([
-      api('/expenses'), api('/groups'), api(`/dashboard?month=${encodeURIComponent(selectedMonth)}`),
+      request('/expenses'), request('/groups'), request(`/dashboard?month=${encodeURIComponent(selectedMonth)}`),
     ]);
-    setExpenses(nextExpenses); setGroups(nextGroups); setDashboard(nextDashboard);
+    if (version === requestVersion.current) {
+      setExpenses(nextExpenses);
+      setGroups(nextGroups);
+      setDashboard(nextDashboard);
+    }
   };
-  useEffect(() => { api('/auth/me').then(setUser).catch(() => {}).finally(() => setLoading(false)); }, []);
-  useEffect(() => { if (user) loadData().catch(err => setError(err.message)); }, [user, month]);
+  useEffect(() => {
+    const demoUser = demo.user;
+    if (demoUser) {
+      setDemoMode(true);
+      setUser(demoUser);
+      setLoading(false);
+    } else {
+      api('/auth/me').then(setUser).catch(() => {}).finally(() => setLoading(false));
+    }
+  }, []);
+  useEffect(() => {
+    if (!user) return;
+    let current = true;
+    loadData().catch(err => { if (current) setError(err.message); });
+    return () => { current = false; requestVersion.current += 1; };
+  }, [user, month]);
+  useEffect(() => { if (editing && tab === 'expenses') amountInput.current?.focus(); }, [editing, tab]);
+
+  function clearWorkspace() {
+    requestVersion.current += 1;
+    setExpenses([]); setGroups([]); setDashboard(null);
+    setEditing(null); setForm(emptyForm()); setConfirmDelete(null);
+    setGroupName(''); setMemberEmails({});
+    setNotice(''); setError(''); setFilter('all'); setTab('dashboard');
+  }
+
+  function startDemo(event) {
+    event.preventDefault();
+    if (!demoName.trim()) {
+      setError('Enter a username.');
+      return;
+    }
+    try {
+      const demoUser = demo.start(demoName, today());
+      clearWorkspace();
+      setMonth(currentMonth());
+      setDemoMode(true);
+      setUser(demoUser);
+    } catch (err) { setError(err.message); }
+  }
+
+  function switchDemoUser(event) {
+    const next = demo.switchUser(Number(event.target.value));
+    clearWorkspace();
+    setUser(next);
+  }
+
+  function pickSection(section) {
+    setTab(section);
+    setError('');
+    setNotice('');
+    setConfirmDelete(null);
+  }
 
   async function submitAuth(event) {
     event.preventDefault(); setError(''); setBusy(true);
@@ -84,7 +150,14 @@ function App() {
   }
   async function logout() {
     setBusy(true);
-    try { await api('/auth/logout', {method:'POST'}); setUser(null); setExpenses([]); setGroups([]); setDashboard(null); setError(''); setNotice(''); setEditing(null); setForm(emptyForm()); setMode('login'); }
+    try {
+      if (demoMode) demo.exit();
+      else await api('/auth/logout', { method: 'POST' });
+      clearWorkspace();
+      setUser(null);
+      setMode(demoMode ? 'demo' : 'login');
+      setDemoMode(false);
+    }
     catch (err) { setError(err.message); } finally { setBusy(false); }
   }
   async function saveExpense(event) {
@@ -94,7 +167,7 @@ function App() {
       if (!amount_cents) throw new Error('Enter an amount greater than $0.00 with up to two decimal places.');
       const payload = { amount_cents, date:form.date, category:form.category,
                         note:form.note, group_id: form.group_id ? Number(form.group_id) : null };
-      await api(editing ? `/expenses/${editing}` : '/expenses',
+      await request(editing ? `/expenses/${editing}` : '/expenses',
                 {method:editing ? 'PUT' : 'POST',body:JSON.stringify(payload)});
       setForm(emptyForm()); setEditing(null); setNotice(editing ? 'Expense updated.' : 'Expense added.');
       await loadData(); setTab('expenses');
@@ -103,102 +176,256 @@ function App() {
   function editExpense(expense) {
     setForm({amount:(expense.amount_cents/100).toFixed(2),date:expense.date,
              category:expense.category,note:expense.note,group_id:expense.group_id?.toString() || ''});
-    setEditing(expense.id); setTab('expenses'); window.scrollTo({top:0,behavior:'smooth'});
+    setEditing(expense.id); setTab('expenses'); setConfirmDelete(null);
   }
   async function deleteExpense(expense) {
-    if (!window.confirm(`Delete ${expense.category} (${money(expense.amount_cents)})?`)) return;
     setError(''); setNotice(''); setBusy(true);
-    try { await api(`/expenses/${expense.id}`,{method:'DELETE'}); setNotice('Expense deleted.');
+    try { await request(`/expenses/${expense.id}`,{method:'DELETE'}); setNotice('Expense deleted.'); setConfirmDelete(null);
       if (editing === expense.id) { setEditing(null); setForm(emptyForm()); }
       await loadData(); }
     catch (err) { setError(err.message); } finally { setBusy(false); }
   }
   async function createGroup(event) {
     event.preventDefault(); setBusy(true); setError('');
-    try { await api('/groups',{method:'POST',body:JSON.stringify({name:groupName})});
+    try { await request('/groups',{method:'POST',body:JSON.stringify({name:groupName})});
       setGroupName(''); setNotice('Group created.'); await loadData(); }
     catch (err) { setError(err.message); } finally { setBusy(false); }
   }
   async function addMember(event, group) {
     event.preventDefault(); setBusy(true); setError('');
-    try { await api(`/groups/${group.id}/members`,{method:'POST',body:JSON.stringify({email:memberEmails[group.id]})});
+    try { await request(`/groups/${group.id}/members`,{method:'POST',body:JSON.stringify({email:memberEmails[group.id]})});
       setMemberEmails(v => ({...v,[group.id]:''})); setNotice('Member added.'); await loadData(); }
     catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
-  const auth = <div className="auth-card">{loading ? <p>Checking your session…</p> : <>
-    <div className="tabs"><button type="button" className={mode==='signup'?'selected':''} onClick={() => {setMode('signup');setError('')}}>Sign up</button><button type="button" className={mode==='login'?'selected':''} onClick={() => {setMode('login');setError('')}}>Log in</button></div>
-    <h2>{mode==='signup'?'Create your account':'Welcome back'}</h2><p>{mode==='signup'?'Start tracking smarter with your roommates.':'Sign in to your LedgerSplit account.'}</p>
-    <form onSubmit={submitAuth} className="stack">
-      {mode==='signup' && <label>Full name<input required maxLength={120} autoComplete="name" value={name} onChange={e=>setName(e.target.value)} placeholder="Sam Student"/></label>}
-      <label>{mode==='signup'?'Email':'Email or username'}<input required type={mode==='signup'?'email':'text'} autoComplete={mode==='signup'?'email':'username'} value={email} onChange={e=>setEmail(e.target.value)} placeholder="sam@uconn.edu"/></label>
-      <label>Password<input required={mode==='signup'} minLength={mode==='signup'?8:undefined} type="password" autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 8 characters"/></label>
-      {error && <div role="alert" className="error">{error}</div>}
-      <button className="primary" disabled={busy} type="submit">{busy?'Please wait…':mode==='signup'?'Create account':'Log in'} <span>→</span></button>
-    </form><div className="fineprint">No bank connection or real money transfers.</div>
-  </>}</div>;
+  const personal = dashboard?.personal_spend_cents ?? 0;
+  const shared = dashboard?.shared_spend_cents ?? 0;
+  const categories = [...(dashboard?.categories ?? [])].filter(category => category.amount_cents > 0)
+    .sort((a, b) => b.amount_cents - a.amount_cents);
+  const recent = expenses.filter(expense => expense.date.startsWith(month)).slice(0, 6);
+  const selectedGroup = groupById[Number(form.group_id)];
+  const splitAmount = toCents(form.amount);
 
-  return <main className="shell">
-    <header><div className="wordmark"><span className="mark">◧</span> LedgerSplit</div><div className="header-right"><span className="pill">WEEK 2 BUILD</span>{user && <button type="button" className="logout" onClick={logout} disabled={busy}>Log out</button>}</div></header>
-    {!user ? <section className="hero"><div className="intro"><div className="eyebrow">EXPENSES, WITHOUT THE GUESSWORK</div>
-      <h1>Roommates, bills,<br/><em>all accounted for.</em></h1><p>A shared expense and personal budget tracker built for college students. Sign up and start tracking real expenses.</p>
-      <div className="features"><span>✓ Secure accounts</span><span>✓ Expense tracking</span><span>✓ Group setup</span></div>
-      <div className="receipt"><div>LEDGERSPLIT / 4B</div><div className="rule"/><div>rent <b>$1,200.00</b></div><div>groceries <b>$86.40</b></div><div>internet <b>$60.00</b></div><div className="rule"/><div className="highlight">you owe sam <b>$23.10</b></div><small>Illustrative receipt — not a real balance</small></div>
-    </div>{auth}</section> : <section className="workspace">
-      <div className="welcome"><div><div className="eyebrow">YOUR SHARED-EXPENSE WORKSPACE</div><h1>Hi, {user.name.split(' ')[0]}.</h1><p>Keep track of what you spend — personally and with roommates.</p></div><span className="identity">{user.email}</span></div>
-      <nav className="nav-tabs" aria-label="LedgerSplit sections">{[['dashboard','Overview'],['expenses','Expenses'],['groups','Groups']].map(([id,label])=><button key={id} onClick={()=>{setTab(id);setError('');setNotice('')}} className={tab===id?'active':''}>{label}</button>)}</nav>
-      {error && <div role="alert" className="error banner">{error}</div>}{notice && <div role="status" className="notice banner">{notice}</div>}
-      {tab==='dashboard' && (() => {
-        const personal = dashboard?.personal_spend_cents || 0, shared = dashboard?.shared_spend_cents || 0, total = personal + shared;
-        const cats = [...(dashboard?.categories || [])].filter(c => c.amount_cents > 0).sort((a,b) => b.amount_cents - a.amount_cents);
-        const top = Math.max(1, ...cats.map(c => c.amount_cents));
-        const recent = expenses.filter(e => e.date.startsWith(month)).slice(0, 6);
-        return <div className="content">
-          <div className="section-head"><div><h2>{monthLabel(month)}</h2><p>Personal spending plus your share of group expenses.</p></div>
-            <div className="month-nav" role="group" aria-label="Choose month">
-              <button type="button" onClick={()=>setMonth(shiftMonth(month,-1))} aria-label="Previous month">‹</button>
-              <input type="month" aria-label="Month" value={month} onChange={e=>e.target.value && setMonth(e.target.value)}/>
-              <button type="button" onClick={()=>setMonth(shiftMonth(month,1))} aria-label="Next month">›</button>
-              {month !== currentMonth() && <button type="button" className="today" onClick={()=>setMonth(currentMonth())}>This month</button>}
-            </div></div>
-          <div className="stat-grid">
-            <article className="stat"><span>PERSONAL</span><strong>{money(personal)}</strong><small>Paid on your own</small></article>
-            <article className="stat"><span>YOUR GROUP SHARES</span><strong>{money(shared)}</strong><small>Your split of shared bills</small></article>
-            <article className="stat highlight"><span>TOTAL SPEND</span><strong>{money(total)}</strong><small>{monthLabel(month)}</small></article>
-            <article className="stat"><span>EXPENSES · GROUPS</span><strong>{dashboard?.expense_count||0} · {dashboard?.group_count||0}</strong><small>Logged this month · joined</small></article>
+  return <div className="shell">
+    <header className="site-header">
+      <div className="wordmark"><span className="brand-mark" aria-hidden="true" /> LedgerSplit</div>
+      {user && <div className="header-controls">
+        {demoMode && <label className="actor-control">View as
+          <select value={user.id} onChange={switchDemoUser} disabled={busy}>
+            {demo.people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+          </select>
+        </label>}
+        <button type="button" className="header-button" onClick={logout} disabled={busy}>
+          {demoMode ? 'Exit demo' : 'Log out'}
+        </button>
+      </div>}
+    </header>
+
+    {!user ? <main className="landing">
+      <section className="landing-intro" aria-labelledby="intro-heading">
+        <h1 id="intro-heading">Share expenses.<br />Keep track.</h1>
+        <p>Track what you spend and split bills with roommates. See your share down to the cent.</p>
+        <table className="example-ledger">
+          <caption>Example split</caption>
+          <tbody>
+            <tr><th scope="row">Groceries</th><td>{money(1001)}</td></tr>
+            <tr><th scope="row">Your share</th><td>{money(501)}</td></tr>
+            <tr><th scope="row">Jo’s share</th><td>{money(500)}</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section className="access" aria-labelledby="access-heading">
+        {loading ? <p role="status">Checking your session…</p> : <>
+          <div className="switcher access-tabs" role="group" aria-label="Choose how to continue">
+            {[['demo', 'Demo'], ['login', 'Log in'], ['signup', 'Sign up']].map(([id, label]) =>
+              <button type="button" key={id} aria-pressed={mode === id}
+                onClick={() => { setMode(id); setError(''); setPassword(''); }}>{label}</button>
+            )}
           </div>
-          <div className="dash-grid">
-            <div className="panel"><h3>Spending by category</h3>{cats.length ? cats.map(c=><div className="category-line" key={c.category}><span>{c.category}</span><b>{money(c.amount_cents)} <em>{Math.round(c.amount_cents/Math.max(1,total)*100)}%</em></b><div className="bar"><span style={{width:`${Math.max(2,Math.round(c.amount_cents/top*100))}%`}}/></div></div>) : <p className="muted">No spending in {monthLabel(month)} yet.</p>}</div>
-            <div className="panel"><h3>Recent activity</h3>{recent.length ? <div className="recent-list">{recent.map(e=><div className="recent-row" key={e.id}><div><strong>{e.note || e.category}</strong><span>{fmtDate(e.date)} · {e.group_id ? groupById[e.group_id]?.name || 'Group' : 'Personal'}</span></div><div className="amount"><b>{money(myShare(e))}</b>{e.group_id && <span>of {money(e.amount_cents)}</span>}</div></div>)}</div> : <p className="muted">Nothing logged this month.</p>}
-              <button className="text-button" onClick={()=>setTab('expenses')}>Add or view all expenses →</button></div>
+          <h2 id="access-heading">{mode === 'demo' ? 'Try LedgerSplit' : mode === 'signup' ? 'Create an account' : 'Log in'}</h2>
+          {mode === 'demo' ? <form onSubmit={startDemo} className="stack" autoComplete="off">
+            <p>Use any username and password. The demo starts with sample expenses and saves changes in this tab.</p>
+            <label>Username<input required maxLength={120} value={demoName} onChange={event => setDemoName(event.target.value)} /></label>
+            <label>Password (optional)<input type="password" autoComplete="off" /></label>
+            {error && <p role="alert" className="error">{error}</p>}
+            <button className="primary" type="submit">Open demo</button>
+          </form> : <form onSubmit={submitAuth} className="stack">
+            {mode === 'signup' && <label>Full name<input required maxLength={120} autoComplete="name" value={name} onChange={event => setName(event.target.value)} /></label>}
+            <label>{mode === 'signup' ? 'Email' : 'Email or username'}<input required maxLength={255}
+              type={mode === 'signup' ? 'email' : 'text'} autoComplete={mode === 'signup' ? 'email' : 'username'}
+              value={email} onChange={event => setEmail(event.target.value)} /></label>
+            <label>Password<input required={mode === 'signup'} minLength={mode === 'signup' ? 8 : undefined} maxLength={128} type="password"
+              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password}
+              onChange={event => setPassword(event.target.value)} />
+              {mode === 'signup' && <span className="hint">Use at least 8 characters.</span>}
+            </label>
+            {error && <p role="alert" className="error">{error}</p>}
+            <button className="primary" disabled={busy} type="submit">
+              {busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Log in'}
+            </button>
+          </form>}
+        </>}
+      </section>
+    </main> : <main className="workspace">
+      <nav className="switcher workspace-nav" aria-label="LedgerSplit sections">
+        {SECTIONS.map(([id, label]) => <button type="button" key={id} onClick={() => pickSection(id)}
+          aria-current={tab === id ? 'page' : undefined}>{label}</button>)}
+      </nav>
+
+      <div className="page-heading">
+        <div>
+          <h1>{tab === 'dashboard' ? 'Overview' : tab === 'expenses' ? 'Expenses' : 'Groups'}</h1>
+          <p>{demoMode ? `Demo workspace · ${user.name}` : user.email}</p>
+        </div>
+        {tab === 'dashboard' && <div className="month-nav" role="group" aria-label="Choose month">
+          <button type="button" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month">‹</button>
+          <input type="month" aria-label="Month" value={month} onChange={event => event.target.value && setMonth(event.target.value)} />
+          <button type="button" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month">›</button>
+          {month !== currentMonth() && <button type="button" onClick={() => setMonth(currentMonth())}>This month</button>}
+        </div>}
+      </div>
+
+      {error && <p role="alert" className="error banner">{error}</p>}
+      {notice && <p role="status" className="notice banner">{notice}</p>}
+
+      {tab === 'dashboard' && <>
+        <section className="summary" aria-label={`Spending in ${monthLabel(month)}`}>
+          <div className="summary-total"><span>Total spent</span><strong>{dashboard ? money(personal + shared) : '…'}</strong></div>
+          <dl className="summary-breakdown">
+            <div><dt>Personal spending</dt><dd>{dashboard ? money(personal) : '…'}</dd></div>
+            <div><dt>Your group shares</dt><dd>{dashboard ? money(shared) : '…'}</dd></div>
+            <div><dt>Expenses this month</dt><dd>{dashboard?.expense_count ?? '…'}</dd></div>
+            <div><dt>Groups joined</dt><dd>{dashboard?.group_count ?? '…'}</dd></div>
+          </dl>
+        </section>
+        <div className="dashboard-grid">
+          <section className="ledger-section">
+            <h2>Spending by category</h2>
+            {categories.length ? <ul className="category-list">
+              {categories.map(category => <li key={category.category}>
+                <div><span>{category.category}</span><strong>{money(category.amount_cents)}</strong></div>
+                <div className="bar" aria-hidden="true"><span style={{ width: `${category.amount_cents / categories[0].amount_cents * 100}%` }} /></div>
+              </li>)}
+            </ul> : <p className="muted">{dashboard ? `No spending in ${monthLabel(month)}.` : 'Loading spending…'}</p>}
+          </section>
+          <section className="ledger-section">
+            <div className="section-heading"><h2>Recent activity</h2>
+              <button type="button" className="text-button" onClick={() => pickSection('expenses')}>All expenses</button>
+            </div>
+            {recent.length ? <ul className="recent-list">{recent.map(expense => <li key={expense.id}>
+              <div><strong>{expense.note || expense.category}</strong><span>{fmtDate(expense.date)} · {groupById[expense.group_id]?.name ?? 'Personal'}</span></div>
+              <div className="amount"><strong>{money(myShare(expense))}</strong>
+                {expense.group_id !== null && <span>of {money(expense.amount_cents)}</span>}
+              </div>
+            </li>)}</ul> : <p className="muted">{dashboard ? 'No expenses this month.' : 'Loading expenses…'}</p>}
+          </section>
+        </div>
+      </>}
+
+      {tab === 'expenses' && <div className="expense-layout">
+        <section className="ledger-section expense-form">
+          <h2>{editing ? 'Edit expense' : 'Add an expense'}</h2>
+          <form className="stack" onSubmit={saveExpense}>
+            <div className="form-pair">
+              <label>Amount ($)<input required ref={amountInput} inputMode="decimal" value={form.amount}
+                onChange={event => setForm({ ...form, amount: event.target.value })} placeholder="24.50" /></label>
+              <label>Date<input required type="date" value={form.date}
+                onChange={event => setForm({ ...form, date: event.target.value })} /></label>
+            </div>
+            <label>Category<select value={form.category} onChange={event => setForm({ ...form, category: event.target.value })}>
+              {(CATEGORIES.includes(form.category) ? CATEGORIES : [...CATEGORIES, form.category]).map(category => <option key={category}>{category}</option>)}
+            </select></label>
+            <label>Split with<select value={form.group_id} onChange={event => setForm({ ...form, group_id: event.target.value })}>
+              <option value="">Personal expense</option>
+              {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+            </select></label>
+            {selectedGroup && splitAmount && <p className="split-preview">
+              {selectedGroup.members.length} {selectedGroup.members.length === 1 ? 'member' : 'members'} at <strong>{money(Math.floor(splitAmount / selectedGroup.members.length))}</strong> each
+              {splitAmount % selectedGroup.members.length ? `, plus 1¢ for ${splitAmount % selectedGroup.members.length}.` : '.'}
+            </p>}
+            <label>Note<input maxLength={500} value={form.note} onChange={event => setForm({ ...form, note: event.target.value })} /></label>
+            <div className="form-actions"><button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save expense'}</button>
+              {editing && <button type="button" onClick={() => { setEditing(null); setForm(emptyForm()); }}>Cancel edit</button>}
+            </div>
+          </form>
+        </section>
+        <section className="ledger-section">
+          <div className="section-heading">
+            <h2>Expense history</h2>
+            <div className="switcher filters" role="group" aria-label="Filter expenses">
+              {[['all','All'],['personal','Personal'],['group','Groups']].map(([id, label]) =>
+                <button key={id} type="button" aria-pressed={filter === id} onClick={() => { setFilter(id); setConfirmDelete(null); }}>{label}</button>)}
+            </div>
           </div>
-        </div>;
-      })()}
-      {tab==='expenses' && <div className="content split-layout"><section className="panel sticky"><h2>{editing?'Edit expense':'Add an expense'}</h2><p>Enter a personal purchase or attach it to a group to split it equally.</p><form className="stack" onSubmit={saveExpense}>
-        <label>Amount<div className="money-input"><span>$</span><input required inputMode="decimal" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} placeholder="24.50"/></div></label>
-        <label>Date<input required type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></label>
-        <label>Category<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{(CATEGORIES.includes(form.category)?CATEGORIES:[...CATEGORIES,form.category]).map(c=><option key={c}>{c}</option>)}</select></label>
-        <label>Split with<select value={form.group_id} onChange={e=>setForm({...form,group_id:e.target.value})}><option value="">Nobody — personal expense</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name} ({g.members.length} people, split equally)</option>)}</select></label>
-        {form.group_id && toCents(form.amount) && (() => { const g = groupById[Number(form.group_id)]; const n = g?.members.length || 1; const c = toCents(form.amount); return <div className="split-preview">Split {n} ways: <b>{money(Math.floor(c/n))}</b> each{c % n ? ` (+1¢ for ${c % n} of them)` : ''}</div>; })()}
-        <label>Note<input maxLength={500} value={form.note} onChange={e=>setForm({...form,note:e.target.value})} placeholder="Groceries for the apartment"/></label>
-        <button className="primary" type="submit" disabled={busy}>{busy?'Saving…':editing?'Save changes':'Save expense'} <span>→</span></button>{editing && <button type="button" className="text-button" onClick={()=>{setEditing(null);setForm(emptyForm())}}>Cancel edit</button>}</form>
-      </section><section className="panel"><div className="list-head"><div><h2>Expense history</h2><p>Only expenses you're allowed to see appear here.</p></div>
-        <div className="filter" role="group" aria-label="Filter expenses">{[['all','All'],['personal','Personal'],['group','Groups']].map(([id,label])=><button key={id} type="button" className={filter===id?'on':''} onClick={()=>setFilter(id)}>{label}</button>)}</div></div>
-        {visibleExpenses.length ? <div className="expense-list">{visibleExpenses.map(e=>{ const mine = e.paid_by===user.id; return <article className={`expense-row${editing===e.id?' editing':''}`} key={e.id}><div className="expense-main">
-          <div className="expense-title"><strong>{e.note || e.category}</strong><b>{money(e.amount_cents)}</b></div>
-          <span><i className={`tag ${e.group_id?'group':''}`}>{e.group_id ? groupById[e.group_id]?.name || 'Group' : 'Personal'}</i>{e.category} · {fmtDate(e.date)}{e.group_id ? ` · Paid by ${nameOf(e.paid_by)}` : ''}</span>
-          {e.splits.length>0 && <small>Split: {e.splits.map(s=><span key={s.user_id} className={s.user_id===user.id?'me':''}>{nameOf(s.user_id)} {money(s.share_cents)}</span>)}</small>}</div>
-          {mine ? <div className="row-actions"><button onClick={()=>editExpense(e)} disabled={busy}>Edit</button><button onClick={()=>deleteExpense(e)} className="danger" disabled={busy}>Delete</button></div> : <div className="row-actions"><span className="view-only" title="Only the person who paid can edit">View only</span></div>}
-        </article>; })}</div> : <p className="muted">{expenses.length ? 'No expenses match this filter.' : 'No expenses yet. Create your first one on the left.'}</p>}</section></div>}
-      {tab==='groups' && <div className="content"><div className="section-head"><div><h2>Your groups</h2><p>Create a group, add roommates who have registered, and shared expenses split equally.</p></div></div><form className="inline-form panel" onSubmit={createGroup}><label>New group name<input required value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="Apartment 4B"/></label><button className="primary compact" type="submit" disabled={busy}>Create group <span>→</span></button></form>
-        <div className="group-grid">{groups.map(g=>{ const st = groupStats(g); return <article className="panel group-card" key={g.id}><div className="group-head"><h3>{g.name}</h3><span className="pill">{g.members.length} member{g.members.length!==1?'s':''}</span></div>
-          <div className="group-stats"><div><span>Spent together</span><b>{money(st.total)}</b></div><div><span>Your share</span><b>{money(st.mine)}</b></div><div><span>Expenses</span><b>{st.count}</b></div></div>
-          <div className="member-list">{g.members.map(m=><span key={m.id} className={`member-chip${m.id===user.id?' me':''}`}><i>{m.name.split(' ').map(x=>x[0]).slice(0,2).join('')}</i>{m.id===user.id?'You':m.name}{m.id===g.owner_id?' · owner':''}</span>)}</div>
-          {g.owner_id===user.id ? <form onSubmit={e=>addMember(e,g)} className="stack add-member"><label>Add a registered roommate by email<input required type="email" placeholder="roommate@uconn.edu" value={memberEmails[g.id]||''} onChange={e=>setMemberEmails({...memberEmails,[g.id]:e.target.value})}/></label><button className="outline" type="submit" disabled={busy}>Add member</button></form> : <p className="fine">Only the owner, {nameOf(g.owner_id)}, can add members.</p>}</article>; })}</div>{!groups.length && <div className="panel"><p className="muted">You have no groups yet. Create your first group above.</p></div>}</div>}
-      <div className="roadmap">WEEK 2: expense CRUD · first dashboard · groups and equal splits. &nbsp; COMING NEXT: settle-up, budgets, receipt scanning and payment flags.</div>
-    </section>}
-    <footer><span>CSE 4095 · Agentic Programming</span><span>LedgerSplit MVP · Week 2 milestone</span></footer>
-  </main>;
+          {visibleExpenses.length ? <ul className="expense-list">{visibleExpenses.map(expense => <li key={expense.id}>
+            <div className="expense-title"><strong>{expense.note || expense.category}</strong><strong>{money(expense.amount_cents)}</strong></div>
+            <div className="expense-meta">
+              {fmtDate(expense.date)} · {expense.category} · {groupById[expense.group_id]?.name ?? 'Personal'}
+              {expense.group_id !== null && ` · Paid by ${nameOf(expense.paid_by)}`}
+            </div>
+            {expense.splits.length > 0 && <ul className="shares" aria-label="Equal split">
+              {expense.splits.map(split => <li key={split.user_id}>{nameOf(split.user_id)} <strong>{money(split.share_cents)}</strong></li>)}
+            </ul>}
+            {expense.paid_by === user.id
+              ? <div className="row-actions">
+                {confirmDelete === expense.id ? <>
+                  <span>Delete this expense?</span>
+                  <button type="button" className="danger" onClick={() => deleteExpense(expense)} disabled={busy}>Confirm delete</button>
+                  <button type="button" onClick={() => setConfirmDelete(null)} disabled={busy}>Keep expense</button>
+                </> : <>
+                  <button type="button" onClick={() => editExpense(expense)} disabled={busy}>Edit</button>
+                  <button type="button" onClick={() => setConfirmDelete(expense.id)} disabled={busy}>Delete</button>
+                </>}
+              </div> : <p className="hint">Only the payer can make changes.</p>}
+          </li>)}</ul> : <p className="muted">{expenses.length ? 'No expenses match this filter.' : 'No expenses yet.'}</p>}
+        </section>
+      </div>}
+
+      {tab === 'groups' && <div className="groups-layout">
+        <section className="ledger-section">
+          <h2>New group</h2>
+          <form className="stack" onSubmit={createGroup}>
+            <label>Group name<input required maxLength={120} value={groupName} onChange={event => setGroupName(event.target.value)} placeholder="Apartment 4B" /></label>
+            <button className="primary" type="submit" disabled={busy}>Create group</button>
+          </form>
+        </section>
+        <section className="ledger-section">
+          <h2>Your groups</h2>
+          {groups.length === 0 && <p className="muted">You haven’t joined a group yet.</p>}
+          {groups.map(group => {
+            const stats = groupStats(group);
+            const isOwner = group.owner_id === user.id;
+            const available = demoMode ? demo.people.filter(person => !group.members.some(member => member.id === person.id)) : [];
+            return <article className="group-record" key={group.id}>
+              <div className="section-heading"><h3>{group.name}</h3>
+                <span className="hint">{group.members.length} {group.members.length === 1 ? 'member' : 'members'}</span>
+              </div>
+              <dl className="group-stats">
+                <div><dt>Group spending</dt><dd>{money(stats.total)}</dd></div>
+                <div><dt>Your share</dt><dd>{money(stats.mine)}</dd></div>
+                <div><dt>Expenses</dt><dd>{stats.count}</dd></div>
+              </dl>
+              <ul className="member-list" aria-label="Members">
+                {group.members.map(member => <li key={member.id}>
+                  <span>{nameOf(member.id)}{member.id === group.owner_id ? ' (owner)' : ''}</span><span className="hint">{member.email}</span>
+                </li>)}
+              </ul>
+              {isOwner && (!demoMode || available.length > 0) && <form className="member-form" onSubmit={event => addMember(event, group)}>
+                <label>Add a member by email<input required type="email" maxLength={255} value={memberEmails[group.id] ?? ''}
+                  onChange={event => setMemberEmails({ ...memberEmails, [group.id]: event.target.value })} />
+                </label>
+                <button type="submit" disabled={busy}>Add member</button>
+                {demoMode && <p className="hint">Sample accounts: {available.map(person => person.email).join(', ')}</p>}
+              </form>}
+              {!isOwner && <p className="hint">Only {nameOf(group.owner_id)}, the group owner, can add members.</p>}
+            </article>;
+          })}
+        </section>
+      </div>}
+    </main>}
+    <footer className="site-footer"><span>LedgerSplit</span><span>CSE 4095</span></footer>
+  </div>;
 }
 
-createRoot(document.getElementById('root')).render(<App/>);
+createRoot(document.getElementById('root')).render(<App />);

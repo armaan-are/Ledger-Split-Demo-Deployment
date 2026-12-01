@@ -41,9 +41,23 @@ export function createDemo(storage) {
         id: 1, paid_by: owner.id, group_id: null, amount_cents: 2450, date,
         category: 'Transport', note: 'Train fare', splits: [],
       };
+      const previousMonth = new Date(`${date}T12:00:00Z`);
+      previousMonth.setUTCDate(0);
+      const previousMonthKey = previousMonth.toISOString().slice(0, 7);
+      const history = [
+        ['03', 'Food', 'Coffee and lunch', 1860, false],
+        ['07', 'Utilities', 'Internet', 6000, true],
+        ['12', 'Transport', 'Train fare', 2450, false],
+        ['18', 'Food', 'Groceries', 4101, true],
+        ['24', 'Entertainment', 'Movie tickets', 2600, true],
+        ['27', 'School', 'Notebook', 875, false],
+      ].map(([day, category, note, amount_cents, shared], index) => ({
+        id: index + 3, paid_by: owner.id, date: `${previousMonthKey}-${day}`, category, note, amount_cents,
+        group_id: shared ? group.id : null, splits: shared ? equalShares(amount_cents, group.members) : [],
+      }));
       write({
         actor: owner.id, people: [owner, ...roommates], groups: [group],
-        expenses: [groupExpense, personalExpense], nextExpense: 3, nextGroup: 2,
+        expenses: [groupExpense, personalExpense, ...history], nextExpense: history.length + 3, nextGroup: 2,
       });
       return owner;
     },

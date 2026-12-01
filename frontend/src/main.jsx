@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createDemo } from './demo.js';
+import { DashboardCharts } from './DashboardCharts.jsx';
+import { expenseShare } from './dashboard.js';
 import './style.css';
 
 const demo = createDemo(window.sessionStorage);
@@ -66,7 +68,7 @@ function App() {
     for (const g of groups) { const m = g.members.find(x => x.id === id); if (m) return m.name; }
     return 'Former member';
   };
-  const myShare = e => e.group_id ? (e.splits.find(s => s.user_id === user?.id)?.share_cents ?? 0) : e.amount_cents;
+  const myShare = expense => expenseShare(expense, user?.id);
   const visibleExpenses = expenses.filter(e => filter === 'all' || (filter === 'personal' ? !e.group_id : e.group_id));
   const groupStats = g => {
     const list = expenses.filter(e => e.group_id === g.id);
@@ -198,10 +200,9 @@ function App() {
     catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
-  const personal = dashboard?.personal_spend_cents ?? 0;
-  const shared = dashboard?.shared_spend_cents ?? 0;
-  const categories = [...(dashboard?.categories ?? [])].filter(category => category.amount_cents > 0)
-    .sort((a, b) => b.amount_cents - a.amount_cents);
+  const monthlyDashboard = dashboard?.month === month ? dashboard : null;
+  const personal = monthlyDashboard?.personal_spend_cents ?? 0;
+  const shared = monthlyDashboard?.shared_spend_cents ?? 0;
   const recent = expenses.filter(expense => expense.date.startsWith(month)).slice(0, 6);
   const selectedGroup = groupById[Number(form.group_id)];
   const splitAmount = toCents(form.amount);
@@ -283,24 +284,16 @@ function App() {
 
       {tab === 'dashboard' && <>
         <section className="summary" aria-label={`Spending in ${monthLabel(month)}`}>
-          <div className="summary-total"><span>Total spent</span><strong>{dashboard ? money(personal + shared) : '…'}</strong></div>
+          <div className="summary-total"><span>Total spent</span><strong>{monthlyDashboard ? money(personal + shared) : '…'}</strong></div>
           <dl className="summary-breakdown">
-            <div><dt>Personal spending</dt><dd>{dashboard ? money(personal) : '…'}</dd></div>
-            <div><dt>Your group shares</dt><dd>{dashboard ? money(shared) : '…'}</dd></div>
-            <div><dt>Expenses this month</dt><dd>{dashboard?.expense_count ?? '…'}</dd></div>
-            <div><dt>Groups joined</dt><dd>{dashboard?.group_count ?? '…'}</dd></div>
+            <div><dt>Personal spending</dt><dd>{monthlyDashboard ? money(personal) : '…'}</dd></div>
+            <div><dt>Your group shares</dt><dd>{monthlyDashboard ? money(shared) : '…'}</dd></div>
+            <div><dt>Expenses this month</dt><dd>{monthlyDashboard?.expense_count ?? '…'}</dd></div>
+            <div><dt>Groups joined</dt><dd>{monthlyDashboard?.group_count ?? '…'}</dd></div>
           </dl>
         </section>
-        <div className="dashboard-grid">
-          <section className="ledger-section">
-            <h2>Spending by category</h2>
-            {categories.length ? <ul className="category-list">
-              {categories.map(category => <li key={category.category}>
-                <div><span>{category.category}</span><strong>{money(category.amount_cents)}</strong></div>
-                <div className="bar" aria-hidden="true"><span style={{ width: `${category.amount_cents / categories[0].amount_cents * 100}%` }} /></div>
-              </li>)}
-            </ul> : <p className="muted">{dashboard ? `No spending in ${monthLabel(month)}.` : 'Loading spending…'}</p>}
-          </section>
+        <DashboardCharts dashboard={monthlyDashboard} month={month} expenses={expenses} userId={user.id} money={money} />
+        <div className="dashboard-activity">
           <section className="ledger-section">
             <div className="section-heading"><h2>Recent activity</h2>
               <button type="button" className="text-button" onClick={() => pickSection('expenses')}>All expenses</button>
@@ -310,7 +303,7 @@ function App() {
               <div className="amount"><strong>{money(myShare(expense))}</strong>
                 {expense.group_id !== null && <span>of {money(expense.amount_cents)}</span>}
               </div>
-            </li>)}</ul> : <p className="muted">{dashboard ? 'No expenses this month.' : 'Loading expenses…'}</p>}
+            </li>)}</ul> : <p className="muted">{monthlyDashboard ? 'No expenses this month.' : 'Loading expenses…'}</p>}
           </section>
         </div>
       </>}

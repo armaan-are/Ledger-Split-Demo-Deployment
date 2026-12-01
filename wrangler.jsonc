@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "ledgersplit",
+  "name": "ledger-split-demo-deployment",
   "compatibility_date": "2026-11-01",
   "pages_build_output_dir": "./frontend/dist",
   "d1_databases": [

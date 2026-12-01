@@ -8,8 +8,10 @@ class RegisterInput(BaseModel):
 
 
 class LoginInput(BaseModel):
-    email: EmailStr
-    password: str
+    # Plain string so demo mode can accept bare usernames; a non-email simply
+    # matches no account when demo mode is off.
+    email: str = Field(min_length=1, max_length=255)
+    password: str = Field(default="", max_length=128)
 
 
 class UserOutput(BaseModel):

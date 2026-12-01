@@ -131,8 +131,8 @@ function App() {
     <h2>{mode==='signup'?'Create your account':'Welcome back'}</h2><p>{mode==='signup'?'Start tracking smarter with your roommates.':'Sign in to your LedgerSplit account.'}</p>
     <form onSubmit={submitAuth} className="stack">
       {mode==='signup' && <label>Full name<input required maxLength={120} autoComplete="name" value={name} onChange={e=>setName(e.target.value)} placeholder="Sam Student"/></label>}
-      <label>Email<input required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="sam@uconn.edu"/></label>
-      <label>Password<input required minLength={mode==='signup'?8:1} type="password" autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 8 characters"/></label>
+      <label>{mode==='signup'?'Email':'Email or username'}<input required type={mode==='signup'?'email':'text'} autoComplete={mode==='signup'?'email':'username'} value={email} onChange={e=>setEmail(e.target.value)} placeholder="sam@uconn.edu"/></label>
+      <label>Password<input required={mode==='signup'} minLength={mode==='signup'?8:undefined} type="password" autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 8 characters"/></label>
       {error && <div role="alert" className="error">{error}</div>}
       <button className="primary" disabled={busy} type="submit">{busy?'Please wait…':mode==='signup'?'Create account':'Log in'} <span>→</span></button>
     </form><div className="fineprint">No bank connection or real money transfers.</div>

@@ -71,7 +71,20 @@ def register(data: RegisterInput, response: Response, db: Session = Depends(get_
 
 @app.post("/api/auth/login", response_model=UserOutput)
 def login(data: LoginInput, response: Response, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.email == str(data.email).lower()))
+    email = data.email.strip().lower()
+    if settings.demo_login and "@" not in email:
+        email = f"{email.replace(' ', '.')}@uconn.edu"
+    user = db.scalar(select(User).where(User.email == email))
+    if settings.demo_login:
+        # Demo mode: skip the password check and create unknown accounts on the fly.
+        if not user:
+            name = email.split("@")[0].replace(".", " ").replace("_", " ").title() or "Demo User"
+            user = User(name=name[:120], email=email, password_hash=hash_password(data.password or "demo"))
+            db.add(user)
+            db.commit()
+            db.refresh(user)
+        set_session_cookie(response, user.id)
+        return user
     if not user or not verify_password(data.password, user.password_hash):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
     set_session_cookie(response, user.id)

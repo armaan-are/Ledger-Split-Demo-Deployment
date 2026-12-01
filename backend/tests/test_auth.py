@@ -49,3 +49,22 @@ def test_cookie_cors_allowed_origin(client):
     r = client.options("/api/auth/me", headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET"})
     assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
     assert r.headers["access-control-allow-credentials"] == "true"
+
+
+def test_demo_login_accepts_any_credentials(client, monkeypatch):
+    from app import main
+    monkeypatch.setattr(main.settings, "demo_login", True)
+    client.post("/api/auth/register", json=SAMPLE)
+    client.post("/api/auth/logout")
+    # Existing account, wrong password
+    resp = client.post("/api/auth/login", json={"email": SAMPLE["email"], "password": "anything"})
+    assert resp.status_code == 200 and resp.json()["email"] == SAMPLE["email"].lower()
+    # Unknown bare username creates an account and logs in
+    resp = client.post("/api/auth/login", json={"email": "Jo.Smith", "password": ""})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["email"] == "jo.smith@uconn.edu" and resp.json()["name"] == "Jo Smith"
+    assert client.get("/api/auth/me").json()["email"] == "jo.smith@uconn.edu"
+
+
+def test_login_rejects_unknown_username_without_demo_mode(client):
+    assert client.post("/api/auth/login", json={"email": "nobody", "password": "x"}).status_code == 401

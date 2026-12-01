@@ -7,6 +7,7 @@ TEST_DB_PATH = Path(tempfile.mkdtemp(prefix="ledgersplit-test-")) / "test.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH}"
 os.environ["SECRET_KEY"] = "test-secret-only-not-for-production-with-enough-entropy"
 os.environ["FRONTEND_ORIGIN"] = "http://localhost:5173"
+os.environ["DEMO_LOGIN"] = "false"  # never inherit a developer's local demo setting
 
 import pytest
 from fastapi.testclient import TestClient

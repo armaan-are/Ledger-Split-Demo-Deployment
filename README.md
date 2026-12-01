@@ -2,7 +2,7 @@
 
 LedgerSplit is a shared-expense tracker for the CSE 4095 group project. It supports accounts, personal expenses, groups, equal splits, and monthly spending totals.
 
-Cloudflare Pages serves the React frontend. Pages Functions run the JavaScript API under `/api`, and Cloudflare D1 stores accounts, sessions, and expenses. The browser uses a same-origin session cookie.
+Cloudflare Pages and Workers can both serve the React frontend and the JavaScript API under `/api`. Cloudflare D1 stores accounts, sessions, and expenses. The browser uses a same-origin session cookie.
 
 ## Run locally
 
@@ -62,16 +62,36 @@ Use **Workers & Pages → Pages → Direct Upload** and deploy with Wrangler. Pa
 
 See Cloudflare's [Direct Upload guide](https://developers.cloudflare.com/pages/get-started/direct-upload/) and [Pages configuration reference](https://developers.cloudflare.com/pages/functions/wrangler-configuration/).
 
+## Deploy to a Cloudflare Workers project
+
+If your Cloudflare build has a **Deploy command** field, use the Workers configuration. Under **Settings → Builds**, set the root directory to the repository root, the production branch to `demo-polish`, and use these commands.
+
+| Setting | Command |
+| --- | --- |
+| Build command | `npm run build` |
+| Deploy command | `npx wrangler deploy --config wrangler.workers.jsonc` |
+
+1. Create or locate the D1 database in the same Cloudflare account as the Worker. In [wrangler.workers.jsonc](wrangler.workers.jsonc), set `name` to the connected Worker's exact name and replace the D1 name and placeholder ID with your database details. Keep the binding name `DB`. Commit those config values to the branch that Workers Builds reads.
+2. Sign in locally with `npx wrangler login` and apply the D1 migrations.
+
+   ```sh
+   npx wrangler d1 migrations apply DB --config wrangler.workers.jsonc --remote
+   ```
+
+3. Add a stable random secret of at least 32 characters named `AUTH_PEPPER` as a Worker runtime secret under **Settings → Variables and Secrets**. If you reuse a D1 database that already has accounts, use the same pepper that created those accounts.
+4. Retry the deployment, then visit the site and `/api/health` on the Worker URL. Verify registration and login with a sample account.
+
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
 | `frontend/` | React UI and static assets |
 | `functions/api/` | Cloudflare Pages entry point for `/api` |
+| `worker.js` | Cloudflare Workers entry point for the API and frontend |
 | `pages-api/` | Auth, validation, expenses, groups, and dashboard |
 | `migrations/` | D1 schema and split calculation triggers |
-| `tests/pages.test.js` | Integration tests against local Pages and D1 |
+| `tests/cloudflare.test.js` | Integration tests against local Pages, Workers, and D1 |
 | `backend/` | Legacy FastAPI implementation, tests, and demo seed script |
 | [API contract](docs/API_CONTRACT.md) | Routes and JSON response shapes |
 
-The Pages setup starts with a fresh D1 database. The legacy FastAPI backend can still open its original database. Moving data from that database requires a separate import and password migration.
+The Cloudflare setup assumes a fresh D1 database. The legacy FastAPI backend can still open its original database. Moving data from that database requires a separate import and password migration.

@@ -11,7 +11,7 @@
     "dev": "npm run build && wrangler pages dev",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
-    "test": "npm run build && node --test tests/pages.test.js",
+    "test": "npm run build && node --test tests/cloudflare.test.js",
     "deploy": "npm run build && wrangler pages deploy"
   },
   "dependencies": {

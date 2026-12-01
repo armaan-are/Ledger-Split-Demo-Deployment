@@ -164,7 +164,7 @@ for (const target of targets) {
       const { data: shared } = await payer.request('/api/expenses', { method: 'POST', body: expense(1001, group.id), status: 201 });
       const sharedUrl = `/api/expenses/${shared.id}`;
       assert.deepEqual(shared.splits, [
-        { user_id: sam.id, share_cents: 501 }, { user_id: jo.id, share_cents: 500 },
+        { user_id: sam.id, share_cents: 501 }, { user_id: jo.id, share_cents: 501 },
       ]);
       await payer.request(membersUrl, { method: 'POST', body: { email: alex.email } });
       assert.deepEqual((await newMember.request(sharedUrl)).data.splits, shared.splits);
@@ -175,7 +175,7 @@ for (const target of targets) {
 
       const { data: updated } = await payer.request(sharedUrl, { method: 'PUT', body: expense(2003, group.id) });
       assert.deepEqual(updated.splits, [
-        { user_id: sam.id, share_cents: 668 }, { user_id: jo.id, share_cents: 668 }, { user_id: alex.id, share_cents: 667 },
+        { user_id: sam.id, share_cents: 668 }, { user_id: jo.id, share_cents: 668 }, { user_id: alex.id, share_cents: 668 },
       ]);
       await payer.request(sharedUrl, { method: 'PUT', body: expense(100, 999), status: 404 });
       assert.deepEqual((await payer.request(sharedUrl)).data, updated);

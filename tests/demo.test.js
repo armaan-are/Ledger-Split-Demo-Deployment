@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createDemo } from '../frontend/src/demo.js';
+import { charitySetAside } from '../frontend/src/splits.js';
 
 function storage() {
   const values = new Map();
@@ -43,12 +44,13 @@ test('demo enforces payer and owner permissions and rounds splits to the cent', 
 
   const values = { amount_cents: 1001, date: '2026-12-01', category: 'Food', note: 'Shared', group_id: group.id };
   const expense = await change(demo, '/expenses', 'POST', values);
-  assert.deepEqual(expense.splits.map(split => split.share_cents), [501, 500]);
+  assert.deepEqual(expense.splits.map(split => split.share_cents), [501, 501]);
+  assert.equal(charitySetAside(expense), 1);
   assert.equal((await demo.request('/dashboard?month=2026-12')).shared_spend_cents, 1002);
 
   demo.switchUser(jo.id);
   assert.equal((await demo.request('/expenses')).some(row => row.group_id === null), false);
-  assert.equal((await demo.request('/dashboard?month=2026-12')).shared_spend_cents, 1000);
+  assert.equal((await demo.request('/dashboard?month=2026-12')).shared_spend_cents, 1002);
   await assert.rejects(change(demo, `/expenses/${expense.id}`, 'PUT', values), /Only the payer/);
   await assert.rejects(change(demo, `/expenses/${expense.id}`, 'DELETE'), /Only the payer/);
   await assert.rejects(change(demo, members, 'POST', { email: alex.email }), /Only the group owner/);
@@ -57,7 +59,10 @@ test('demo enforces payer and owner permissions and rounds splits to the cent', 
   await change(demo, members, 'POST', { email: alex.email });
   assert.deepEqual((await demo.request(`/expenses/${expense.id}`)).splits, expense.splits);
   const updated = await change(demo, `/expenses/${expense.id}`, 'PUT', { ...values, amount_cents: 2003 });
-  assert.deepEqual(updated.splits.map(split => split.share_cents), [668, 668, 667]);
+  assert.deepEqual(updated.splits.map(split => split.share_cents), [668, 668, 668]);
+  assert.equal(charitySetAside(updated), 1);
+  const even = await change(demo, `/expenses/${expense.id}`, 'PUT', { ...values, amount_cents: 2004 });
+  assert.equal(charitySetAside(even), 0);
   await change(demo, `/expenses/${expense.id}`, 'DELETE');
   await assert.rejects(demo.request(`/expenses/${expense.id}`), /Expense not found/);
 });

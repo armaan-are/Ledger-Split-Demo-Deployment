@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { createDemo } from './demo.js';
 import { DashboardCharts } from './DashboardCharts.jsx';
 import { expenseShare } from './dashboard.js';
+import { charitySetAside, roundUpSplit } from './splits.js';
 import './style.css';
 
 const demo = createDemo(window.sessionStorage);
@@ -72,7 +73,12 @@ function App() {
   const visibleExpenses = expenses.filter(e => filter === 'all' || (filter === 'personal' ? !e.group_id : e.group_id));
   const groupStats = g => {
     const list = expenses.filter(e => e.group_id === g.id);
-    return { count:list.length, total:list.reduce((a,e)=>a+e.amount_cents,0), mine:list.reduce((a,e)=>a+myShare(e),0) };
+    return {
+      count: list.length,
+      total: list.reduce((sum, expense) => sum + expense.amount_cents, 0),
+      mine: list.reduce((sum, expense) => sum + myShare(expense), 0),
+      charity: list.reduce((sum, expense) => sum + charitySetAside(expense), 0),
+    };
   };
 
   const loadData = async (selectedMonth = month) => {
@@ -206,6 +212,8 @@ function App() {
   const recent = expenses.filter(expense => expense.date.startsWith(month)).slice(0, 6);
   const selectedGroup = groupById[Number(form.group_id)];
   const splitAmount = toCents(form.amount);
+  const splitPreview = selectedGroup?.members.length && splitAmount
+    ? roundUpSplit(splitAmount, selectedGroup.members.length) : null;
 
   return <div className="shell">
     <header className="site-header">
@@ -325,10 +333,10 @@ function App() {
               <option value="">Personal expense</option>
               {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
             </select></label>
-            {selectedGroup && splitAmount && <p className="split-preview">
-              {selectedGroup.members.length} {selectedGroup.members.length === 1 ? 'member' : 'members'} at <strong>{money(Math.floor(splitAmount / selectedGroup.members.length))}</strong> each
-              {splitAmount % selectedGroup.members.length ? `, plus 1¢ for ${splitAmount % selectedGroup.members.length}.` : '.'}
-            </p>}
+            {splitPreview && <div className="split-preview">
+              <p><strong>{money(splitPreview.shareCents)}</strong> per person</p>
+              {splitPreview.charityCents > 0 && <p>{money(splitPreview.charityCents)} set aside for charity. Pay it separately.</p>}
+            </div>}
             <label>Note<input maxLength={500} value={form.note} onChange={event => setForm({ ...form, note: event.target.value })} /></label>
             <div className="form-actions"><button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save expense'}</button>
               {editing && <button type="button" onClick={() => { setEditing(null); setForm(emptyForm()); }}>Cancel edit</button>}
@@ -343,7 +351,9 @@ function App() {
                 <button key={id} type="button" aria-pressed={filter === id} onClick={() => { setFilter(id); setConfirmDelete(null); }}>{label}</button>)}
             </div>
           </div>
-          {visibleExpenses.length ? <ul className="expense-list">{visibleExpenses.map(expense => <li key={expense.id}>
+          {visibleExpenses.length ? <ul className="expense-list">{visibleExpenses.map(expense => {
+            const charity = charitySetAside(expense);
+            return <li key={expense.id}>
             <div className="expense-title"><strong>{expense.note || expense.category}</strong><strong>{money(expense.amount_cents)}</strong></div>
             <div className="expense-meta">
               {fmtDate(expense.date)} · {expense.category} · {groupById[expense.group_id]?.name ?? 'Personal'}
@@ -352,6 +362,7 @@ function App() {
             {expense.splits.length > 0 && <ul className="shares" aria-label="Equal split">
               {expense.splits.map(split => <li key={split.user_id}>{nameOf(split.user_id)} <strong>{money(split.share_cents)}</strong></li>)}
             </ul>}
+            {charity > 0 && <p className="hint">{money(charity)} set aside for charity</p>}
             {expense.paid_by === user.id
               ? <div className="row-actions">
                 {confirmDelete === expense.id ? <>
@@ -363,7 +374,7 @@ function App() {
                   <button type="button" onClick={() => setConfirmDelete(expense.id)} disabled={busy}>Delete</button>
                 </>}
               </div> : <p className="hint">Only the payer can make changes.</p>}
-          </li>)}</ul> : <p className="muted">{expenses.length ? 'No expenses match this filter.' : 'No expenses yet.'}</p>}
+          </li>; })}</ul> : <p className="muted">{expenses.length ? 'No expenses match this filter.' : 'No expenses yet.'}</p>}
         </section>
       </div>}
 
@@ -387,7 +398,8 @@ function App() {
                 <span className="hint">{group.members.length} {group.members.length === 1 ? 'member' : 'members'}</span>
               </div>
               <dl className="group-stats">
-                <div><dt>Group spending</dt><dd>{money(stats.total)}</dd></div>
+                <div><dt>Group bills</dt><dd>{money(stats.total)}</dd></div>
+                {stats.charity > 0 && <div><dt>Set aside for charity</dt><dd>{money(stats.charity)}</dd></div>}
                 <div><dt>Your share</dt><dd>{money(stats.mine)}</dd></div>
                 <div><dt>Expenses</dt><dd>{stats.count}</dd></div>
               </dl>

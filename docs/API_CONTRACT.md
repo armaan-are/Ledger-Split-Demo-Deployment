@@ -28,7 +28,7 @@ Base path `/api`; JSON; protected requests authenticate using the HTTP-only `led
 
 **GroupOutput:** `{id,name,owner_id,members:[{id,name,email}]}`.
 
-**Group split rule (Week 2 preview):** When an expense is assigned to a group, calculate equal split shares for the users who are currently members, sorting by numeric user ID. Integer remainder cents are assigned to the lowest IDs first. Editing an expense recomputes the split rows. The payer can edit/delete; group members may view. Only group owners may add existing registered members.
+**Group split rule (Week 2 preview):** New or edited group expenses divide the bill equally among current members, rounding each share up to a whole cent when necessary. The amount by which the sum of the shares exceeds the bill is set aside for charity. LedgerSplit records this amount for payment separately. Stored splits are preserved until the expense is edited. The payer can edit/delete; group members may view. Only group owners may add existing registered members.
 
 **Errors:** 401 unauthenticated, 403 insufficient permission on an accessible group resource, 404 hidden or missing expense/group, 409 duplicate group member or email, 422 invalid input.
 

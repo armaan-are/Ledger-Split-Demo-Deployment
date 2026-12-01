@@ -1,3 +1,5 @@
+import { roundUpSplit } from './splits.js';
+
 const STORAGE_KEY = 'ledgersplit-demo-v1';
 
 const roommates = [
@@ -6,11 +8,9 @@ const roommates = [
 ];
 
 function equalShares(amount, members) {
-  const ordered = [...members].sort((a, b) => a.id - b.id);
-  return ordered.map(({ id }, index) => ({
-    user_id: id,
-    share_cents: Math.floor(amount / ordered.length) + Number(index < amount % ordered.length),
-  }));
+  const { shareCents } = roundUpSplit(amount, members.length);
+  return [...members].sort((a, b) => a.id - b.id)
+    .map(({ id }) => ({ user_id: id, share_cents: shareCents }));
 }
 
 export function createDemo(storage) {

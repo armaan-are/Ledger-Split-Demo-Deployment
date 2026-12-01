@@ -9,8 +9,10 @@ config = context.config
 if config.config_file_name:
     fileConfig(config.config_file_name)
 database_url = get_settings().database_url
-if database_url.startswith("postgresql://"):
-    database_url = database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+for prefix in ("postgresql://", "postgres://"):  # Heroku uses postgres://
+    if database_url.startswith(prefix):
+        database_url = "postgresql+psycopg://" + database_url[len(prefix):]
+        break
 config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 target_metadata = Base.metadata
 

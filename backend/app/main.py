@@ -104,3 +104,24 @@ def logout(response: Response):
 
 from .week2 import create_router
 app.include_router(create_router(current_user))
+
+
+# Single-host deployment (e.g. Heroku): serve the built React app from the same
+# origin as the API so the session cookie needs no cross-site configuration.
+# Local development is unaffected: Vite serves the frontend and proxies /api.
+from pathlib import Path
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if settings.serve_frontend and (FRONTEND_DIST / "index.html").is_file():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def frontend(path: str):
+        if path.startswith("api/"):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Not Found")
+        file = (FRONTEND_DIST / path).resolve()
+        if path and file.is_file() and FRONTEND_DIST in file.parents:
+            return FileResponse(file)
+        return FileResponse(FRONTEND_DIST / "index.html")

@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     token_expire_minutes: int = 60
     # Classroom demo only: any email/password logs in, creating the account if needed.
     demo_login: bool = False
+    # Serve frontend/dist from the API process (single-host deploys like Heroku).
+    serve_frontend: bool = False
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

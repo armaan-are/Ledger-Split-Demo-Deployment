@@ -1,0 +1,9 @@
+{
+  "name": "ledgersplit-heroku-build",
+  "private": true,
+  "description": "Heroku build entry point: builds frontend/ so the FastAPI app can serve it.",
+  "engines": { "node": "22.x" },
+  "scripts": {
+    "heroku-postbuild": "npm --prefix frontend install --include=dev --no-audit --no-fund && npm --prefix frontend run build"
+  }
+}

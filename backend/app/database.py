@@ -8,9 +8,12 @@ class Base(DeclarativeBase):
 
 
 def make_engine(database_url: str):
-    # Render/Railway often supply postgresql:// URLs; explicitly use psycopg v3.
-    if database_url.startswith("postgresql://"):
-        database_url = database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+    # Render/Railway supply postgresql:// and Heroku supplies postgres://;
+    # SQLAlchemy needs an explicit driver, so use psycopg v3 for both.
+    for prefix in ("postgresql://", "postgres://"):
+        if database_url.startswith(prefix):
+            database_url = "postgresql+psycopg://" + database_url[len(prefix):]
+            break
     options = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
     return create_engine(database_url, connect_args=options, pool_pre_ping=True)
 

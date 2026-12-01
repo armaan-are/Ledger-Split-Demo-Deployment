@@ -44,6 +44,36 @@ npm.cmd run dev
 
 Open **http://localhost:5173**. API documentation: **http://localhost:8000/docs**. Vite proxies `/api` to FastAPI on port 8000.
 
+## Run locally (macOS / Linux)
+
+```bash
+# Terminal 1 — backend
+cd backend
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env    # then set SECRET_KEY to a long random string
+.venv/bin/python -m alembic upgrade head
+.venv/bin/python -m uvicorn app.main:app --reload
+
+# Terminal 2 — frontend
+cd frontend
+npm install
+npm run dev
+```
+
+If another dev server already uses port 5173, Vite moves to the next free port; use the URL it prints.
+
+## Demo data
+
+With the backend running, fill it with three roommates sharing "Apartment 4B" and two months of expenses:
+
+```bash
+cd backend
+.venv/bin/python seed_demo.py          # Windows: .\.venv\Scripts\python.exe seed_demo.py
+```
+
+Log in as `sam@uconn.edu`, `jo@uconn.edu` or `alex@uconn.edu` with password `demo-password`. To start over, stop the backend, delete `backend/ledgersplit.db`, and run `alembic upgrade head` again.
+
 **Run backend tests:**
 
 ```powershell

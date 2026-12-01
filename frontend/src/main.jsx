@@ -11,15 +11,20 @@ const api = async (path, options = {}) => {
   return body;
 };
 const money = cents => new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'}).format(cents / 100);
-const toCents = value => {
-  if (!/^\d+(\.\d{1,2})?$/.test(value.trim())) return null;
-  const [d,c=''] = value.trim().split('.');
+const toCents = raw => {
+  const value = raw.trim().replace(/^\$/, '').replace(/,(?=\d{3}(\D|$))/g, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(value)) return null;
+  const [d,c=''] = value.split('.');
   const cents = Number(d) * 100 + Number(c.padEnd(2,'0'));
   return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
 };
 const today = () => { const d = new Date(); const z=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}`; };
 const currentMonth = () => today().slice(0,7);
 const emptyForm = () => ({ amount:'', date:today(), category:'Food', note:'', group_id:'' });
+const CATEGORIES = ['Food','Rent','Utilities','Transport','Entertainment','School','Other'];
+const fmtDate = iso => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'});
+const monthLabel = ym => new Date(`${ym}-01T00:00:00`).toLocaleDateString('en-US', {month:'long', year:'numeric'});
+const shiftMonth = (ym, delta) => { const [y,m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + delta, 1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`; };
 
 function App() {
   const [user, setUser] = useState(null);
@@ -40,6 +45,23 @@ function App() {
   const [memberEmails, setMemberEmails] = useState({});
   const [notice, setNotice] = useState('');
   const [tab, setTab] = useState('dashboard');
+  const [filter, setFilter] = useState('all');
+
+  // Notices are confirmations, not persistent state: fade them out.
+  useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(''), 3500); return () => clearTimeout(t); }, [notice]);
+
+  const groupById = Object.fromEntries(groups.map(g => [g.id, g]));
+  const nameOf = id => {
+    if (user && id === user.id) return 'You';
+    for (const g of groups) { const m = g.members.find(x => x.id === id); if (m) return m.name; }
+    return 'Former member';
+  };
+  const myShare = e => e.group_id ? (e.splits.find(s => s.user_id === user?.id)?.share_cents ?? 0) : e.amount_cents;
+  const visibleExpenses = expenses.filter(e => filter === 'all' || (filter === 'personal' ? !e.group_id : e.group_id));
+  const groupStats = g => {
+    const list = expenses.filter(e => e.group_id === g.id);
+    return { count:list.length, total:list.reduce((a,e)=>a+e.amount_cents,0), mine:list.reduce((a,e)=>a+myShare(e),0) };
+  };
 
   const loadData = async (selectedMonth = month) => {
     const [nextExpenses, nextGroups, nextDashboard] = await Promise.all([
@@ -55,13 +77,14 @@ function App() {
     try {
       const path = mode === 'signup' ? '/auth/register' : '/auth/login';
       const payload = mode === 'signup' ? {name,email,password} : {email,password};
-      setUser(await api(path,{method:'POST',body:JSON.stringify(payload)}));
-      setPassword(''); setTab('dashboard'); setNotice('Account ready. Start tracking your expenses!');
+      const nextUser = await api(path,{method:'POST',body:JSON.stringify(payload)});
+      setUser(nextUser); setPassword(''); setTab('dashboard'); setFilter('all'); setMonth(currentMonth());
+      setNotice(mode === 'signup' ? 'Account created. Add your first expense to get started.' : `Welcome back, ${nextUser.name.split(' ')[0]}.`);
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
   async function logout() {
     setBusy(true);
-    try { await api('/auth/logout', {method:'POST'}); setUser(null); setExpenses([]); setGroups([]); setDashboard(null); setError(''); }
+    try { await api('/auth/logout', {method:'POST'}); setUser(null); setExpenses([]); setGroups([]); setDashboard(null); setError(''); setNotice(''); setEditing(null); setForm(emptyForm()); setMode('login'); }
     catch (err) { setError(err.message); } finally { setBusy(false); }
   }
   async function saveExpense(event) {
@@ -84,9 +107,11 @@ function App() {
   }
   async function deleteExpense(expense) {
     if (!window.confirm(`Delete ${expense.category} (${money(expense.amount_cents)})?`)) return;
-    setError(''); setNotice('');
-    try { await api(`/expenses/${expense.id}`,{method:'DELETE'}); setNotice('Expense deleted.'); await loadData(); }
-    catch (err) { setError(err.message); }
+    setError(''); setNotice(''); setBusy(true);
+    try { await api(`/expenses/${expense.id}`,{method:'DELETE'}); setNotice('Expense deleted.');
+      if (editing === expense.id) { setEditing(null); setForm(emptyForm()); }
+      await loadData(); }
+    catch (err) { setError(err.message); } finally { setBusy(false); }
   }
   async function createGroup(event) {
     event.preventDefault(); setBusy(true); setError('');
@@ -123,21 +148,53 @@ function App() {
       <div className="welcome"><div><div className="eyebrow">YOUR SHARED-EXPENSE WORKSPACE</div><h1>Hi, {user.name.split(' ')[0]}.</h1><p>Keep track of what you spend — personally and with roommates.</p></div><span className="identity">{user.email}</span></div>
       <nav className="nav-tabs" aria-label="LedgerSplit sections">{[['dashboard','Overview'],['expenses','Expenses'],['groups','Groups']].map(([id,label])=><button key={id} onClick={()=>{setTab(id);setError('');setNotice('')}} className={tab===id?'active':''}>{label}</button>)}</nav>
       {error && <div role="alert" className="error banner">{error}</div>}{notice && <div role="status" className="notice banner">{notice}</div>}
-      {tab==='dashboard' && <div className="content"><div className="section-head"><div><h2>Monthly overview</h2><p>Personal spending plus your assigned share of group expenses.</p></div><label className="month-picker">Month<input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></label></div>
-        <div className="stat-grid"><article className="stat"><span>PERSONAL EXPENSES</span><strong>{money(dashboard?.personal_spend_cents||0)}</strong></article><article className="stat"><span>YOUR GROUP SHARES</span><strong>{money(dashboard?.shared_spend_cents||0)}</strong></article><article className="stat"><span>TOTAL SPEND</span><strong>{money((dashboard?.personal_spend_cents||0)+(dashboard?.shared_spend_cents||0))}</strong></article><article className="stat"><span>EXPENSES LOGGED</span><strong>{dashboard?.expense_count||0}</strong></article></div>
-        <div className="panel"><h3>Spending by category</h3>{dashboard?.categories?.length ? dashboard.categories.map(c=><div className="category-line" key={c.category}><span>{c.category}</span><b>{money(c.amount_cents)}</b><div className="bar"><span style={{width:`${Math.round(c.amount_cents/Math.max(1,...dashboard.categories.map(x=>x.amount_cents))*100)}%`}}/></div></div>) : <p className="muted">No spending for this month yet. Add an expense to get started.</p>}</div>
-        <button className="primary compact" onClick={()=>setTab('expenses')}>Add or view expenses <span>→</span></button>
-      </div>}
-      {tab==='expenses' && <div className="content split-layout"><section className="panel"><h2>{editing?'Edit expense':'Add an expense'}</h2><p>Enter a personal purchase or attach it to a group.</p><form className="stack" onSubmit={saveExpense}>
-        <label>Amount ($)<input required inputMode="decimal" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} placeholder="24.50"/></label>
+      {tab==='dashboard' && (() => {
+        const personal = dashboard?.personal_spend_cents || 0, shared = dashboard?.shared_spend_cents || 0, total = personal + shared;
+        const cats = [...(dashboard?.categories || [])].filter(c => c.amount_cents > 0).sort((a,b) => b.amount_cents - a.amount_cents);
+        const top = Math.max(1, ...cats.map(c => c.amount_cents));
+        const recent = expenses.filter(e => e.date.startsWith(month)).slice(0, 6);
+        return <div className="content">
+          <div className="section-head"><div><h2>{monthLabel(month)}</h2><p>Personal spending plus your share of group expenses.</p></div>
+            <div className="month-nav" role="group" aria-label="Choose month">
+              <button type="button" onClick={()=>setMonth(shiftMonth(month,-1))} aria-label="Previous month">‹</button>
+              <input type="month" aria-label="Month" value={month} onChange={e=>e.target.value && setMonth(e.target.value)}/>
+              <button type="button" onClick={()=>setMonth(shiftMonth(month,1))} aria-label="Next month">›</button>
+              {month !== currentMonth() && <button type="button" className="today" onClick={()=>setMonth(currentMonth())}>This month</button>}
+            </div></div>
+          <div className="stat-grid">
+            <article className="stat"><span>PERSONAL</span><strong>{money(personal)}</strong><small>Paid on your own</small></article>
+            <article className="stat"><span>YOUR GROUP SHARES</span><strong>{money(shared)}</strong><small>Your split of shared bills</small></article>
+            <article className="stat highlight"><span>TOTAL SPEND</span><strong>{money(total)}</strong><small>{monthLabel(month)}</small></article>
+            <article className="stat"><span>EXPENSES · GROUPS</span><strong>{dashboard?.expense_count||0} · {dashboard?.group_count||0}</strong><small>Logged this month · joined</small></article>
+          </div>
+          <div className="dash-grid">
+            <div className="panel"><h3>Spending by category</h3>{cats.length ? cats.map(c=><div className="category-line" key={c.category}><span>{c.category}</span><b>{money(c.amount_cents)} <em>{Math.round(c.amount_cents/Math.max(1,total)*100)}%</em></b><div className="bar"><span style={{width:`${Math.max(2,Math.round(c.amount_cents/top*100))}%`}}/></div></div>) : <p className="muted">No spending in {monthLabel(month)} yet.</p>}</div>
+            <div className="panel"><h3>Recent activity</h3>{recent.length ? <div className="recent-list">{recent.map(e=><div className="recent-row" key={e.id}><div><strong>{e.note || e.category}</strong><span>{fmtDate(e.date)} · {e.group_id ? groupById[e.group_id]?.name || 'Group' : 'Personal'}</span></div><div className="amount"><b>{money(myShare(e))}</b>{e.group_id && <span>of {money(e.amount_cents)}</span>}</div></div>)}</div> : <p className="muted">Nothing logged this month.</p>}
+              <button className="text-button" onClick={()=>setTab('expenses')}>Add or view all expenses →</button></div>
+          </div>
+        </div>;
+      })()}
+      {tab==='expenses' && <div className="content split-layout"><section className="panel sticky"><h2>{editing?'Edit expense':'Add an expense'}</h2><p>Enter a personal purchase or attach it to a group to split it equally.</p><form className="stack" onSubmit={saveExpense}>
+        <label>Amount<div className="money-input"><span>$</span><input required inputMode="decimal" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} placeholder="24.50"/></div></label>
         <label>Date<input required type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></label>
-        <label>Category<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{['Food','Rent','Utilities','Transport','Entertainment','School','Other'].map(c=><option key={c}>{c}</option>)}</select></label>
-        <label>Group (optional)<select value={form.group_id} onChange={e=>setForm({...form,group_id:e.target.value})}><option value="">Personal expense</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name} — split equally</option>)}</select></label>
+        <label>Category<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{(CATEGORIES.includes(form.category)?CATEGORIES:[...CATEGORIES,form.category]).map(c=><option key={c}>{c}</option>)}</select></label>
+        <label>Split with<select value={form.group_id} onChange={e=>setForm({...form,group_id:e.target.value})}><option value="">Nobody — personal expense</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name} ({g.members.length} people, split equally)</option>)}</select></label>
+        {form.group_id && toCents(form.amount) && (() => { const g = groupById[Number(form.group_id)]; const n = g?.members.length || 1; const c = toCents(form.amount); return <div className="split-preview">Split {n} ways: <b>{money(Math.floor(c/n))}</b> each{c % n ? ` (+1¢ for ${c % n} of them)` : ''}</div>; })()}
         <label>Note<input maxLength={500} value={form.note} onChange={e=>setForm({...form,note:e.target.value})} placeholder="Groceries for the apartment"/></label>
-        <button className="primary" type="submit" disabled={busy}>{editing?'Save changes':'Save expense'} <span>→</span></button>{editing && <button type="button" className="text-button" onClick={()=>{setEditing(null);setForm(emptyForm())}}>Cancel edit</button>}</form>
-      </section><section className="panel"><h2>Expense history</h2><p>Only expenses you're allowed to view appear here.</p>{expenses.length ? <div className="expense-list">{expenses.map(e=><article className="expense-row" key={e.id}><div><strong>{e.category} · {money(e.amount_cents)}</strong><span>{e.date} · {e.group_id ? groups.find(g=>g.id===e.group_id)?.name || 'Group' : 'Personal'}{e.note && ` · ${e.note}`}</span>{e.splits.length>0 && <small>Equal split: {e.splits.map(s=>`${groups.find(g=>g.id===e.group_id)?.members.find(m=>m.id===s.user_id)?.name||'Member'} ${money(s.share_cents)}`).join(' · ')}</small>}</div>{e.paid_by===user.id && <div className="row-actions"><button onClick={()=>editExpense(e)}>Edit</button><button onClick={()=>deleteExpense(e)} className="danger">Delete</button></div>}</article>)}</div> : <p className="muted">No expenses yet. Create your first one on the left.</p>}</section></div>}
-      {tab==='groups' && <div className="content"><div className="section-head"><div><h2>Your groups</h2><p>Create groups and add existing registered users by email. Equal splits are available in Week 2.</p></div></div><form className="inline-form panel" onSubmit={createGroup}><label>New group name<input required value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="Apartment 4B"/></label><button className="primary compact" type="submit" disabled={busy}>Create group <span>→</span></button></form>
-        <div className="group-grid">{groups.map(g=><article className="panel group-card" key={g.id}><h3>{g.name}</h3><p>{g.members.length} member{g.members.length!==1?'s':''}</p><div className="member-list">{g.members.map(m=><span key={m.id} className="member-chip">{m.name}{m.id===g.owner_id?' · owner':''}</span>)}</div>{g.owner_id===user.id && <form onSubmit={e=>addMember(e,g)} className="stack add-member"><label>Add registered user by email<input required type="email" placeholder="roommate@example.com" value={memberEmails[g.id]||''} onChange={e=>setMemberEmails({...memberEmails,[g.id]:e.target.value})}/></label><button className="outline" type="submit" disabled={busy}>Add member</button></form>}</article>)}</div>{!groups.length && <div className="panel"><p className="muted">You have no groups yet. Create your first group above.</p></div>}</div>}
+        <button className="primary" type="submit" disabled={busy}>{busy?'Saving…':editing?'Save changes':'Save expense'} <span>→</span></button>{editing && <button type="button" className="text-button" onClick={()=>{setEditing(null);setForm(emptyForm())}}>Cancel edit</button>}</form>
+      </section><section className="panel"><div className="list-head"><div><h2>Expense history</h2><p>Only expenses you're allowed to see appear here.</p></div>
+        <div className="filter" role="group" aria-label="Filter expenses">{[['all','All'],['personal','Personal'],['group','Groups']].map(([id,label])=><button key={id} type="button" className={filter===id?'on':''} onClick={()=>setFilter(id)}>{label}</button>)}</div></div>
+        {visibleExpenses.length ? <div className="expense-list">{visibleExpenses.map(e=>{ const mine = e.paid_by===user.id; return <article className={`expense-row${editing===e.id?' editing':''}`} key={e.id}><div className="expense-main">
+          <div className="expense-title"><strong>{e.note || e.category}</strong><b>{money(e.amount_cents)}</b></div>
+          <span><i className={`tag ${e.group_id?'group':''}`}>{e.group_id ? groupById[e.group_id]?.name || 'Group' : 'Personal'}</i>{e.category} · {fmtDate(e.date)}{e.group_id ? ` · Paid by ${nameOf(e.paid_by)}` : ''}</span>
+          {e.splits.length>0 && <small>Split: {e.splits.map(s=><span key={s.user_id} className={s.user_id===user.id?'me':''}>{nameOf(s.user_id)} {money(s.share_cents)}</span>)}</small>}</div>
+          {mine ? <div className="row-actions"><button onClick={()=>editExpense(e)} disabled={busy}>Edit</button><button onClick={()=>deleteExpense(e)} className="danger" disabled={busy}>Delete</button></div> : <div className="row-actions"><span className="view-only" title="Only the person who paid can edit">View only</span></div>}
+        </article>; })}</div> : <p className="muted">{expenses.length ? 'No expenses match this filter.' : 'No expenses yet. Create your first one on the left.'}</p>}</section></div>}
+      {tab==='groups' && <div className="content"><div className="section-head"><div><h2>Your groups</h2><p>Create a group, add roommates who have registered, and shared expenses split equally.</p></div></div><form className="inline-form panel" onSubmit={createGroup}><label>New group name<input required value={groupName} onChange={e=>setGroupName(e.target.value)} placeholder="Apartment 4B"/></label><button className="primary compact" type="submit" disabled={busy}>Create group <span>→</span></button></form>
+        <div className="group-grid">{groups.map(g=>{ const st = groupStats(g); return <article className="panel group-card" key={g.id}><div className="group-head"><h3>{g.name}</h3><span className="pill">{g.members.length} member{g.members.length!==1?'s':''}</span></div>
+          <div className="group-stats"><div><span>Spent together</span><b>{money(st.total)}</b></div><div><span>Your share</span><b>{money(st.mine)}</b></div><div><span>Expenses</span><b>{st.count}</b></div></div>
+          <div className="member-list">{g.members.map(m=><span key={m.id} className={`member-chip${m.id===user.id?' me':''}`}><i>{m.name.split(' ').map(x=>x[0]).slice(0,2).join('')}</i>{m.id===user.id?'You':m.name}{m.id===g.owner_id?' · owner':''}</span>)}</div>
+          {g.owner_id===user.id ? <form onSubmit={e=>addMember(e,g)} className="stack add-member"><label>Add a registered roommate by email<input required type="email" placeholder="roommate@uconn.edu" value={memberEmails[g.id]||''} onChange={e=>setMemberEmails({...memberEmails,[g.id]:e.target.value})}/></label><button className="outline" type="submit" disabled={busy}>Add member</button></form> : <p className="fine">Only the owner, {nameOf(g.owner_id)}, can add members.</p>}</article>; })}</div>{!groups.length && <div className="panel"><p className="muted">You have no groups yet. Create your first group above.</p></div>}</div>}
       <div className="roadmap">WEEK 2: expense CRUD · first dashboard · groups and equal splits. &nbsp; COMING NEXT: settle-up, budgets, receipt scanning and payment flags.</div>
     </section>}
     <footer><span>CSE 4095 · Agentic Programming</span><span>LedgerSplit MVP · Week 2 milestone</span></footer>

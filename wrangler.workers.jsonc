@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "ledgersplit",
+  "name": "ledger-split-demo-deployment",
   "main": "./worker.js",
   "compatibility_date": "2026-11-01",
   "assets": {
@@ -12,9 +12,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "ledgersplit",
-      // Replace with your D1 database ID before deploying.
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "database_name": "ledger-split-demo",
+      "database_id": "ef9e7c58-1c8f-491d-b2f6-cdd5cb3d5b74"
     }
   ]
 }

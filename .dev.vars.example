@@ -1,0 +1,3 @@
+# Local only. Generate a separate random value for hosted Pages deployments.
+AUTH_PEPPER=development-only-replace-for-a-shared-environment
+DEMO_LOGIN=false

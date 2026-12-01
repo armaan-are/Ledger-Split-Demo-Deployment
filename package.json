@@ -1,9 +1,27 @@
 {
-  "name": "ledgersplit-heroku-build",
+  "name": "ledgersplit",
+  "version": "0.2.0",
   "private": true,
-  "description": "Heroku build entry point: builds frontend/ so the FastAPI app can serve it.",
-  "engines": { "node": "22.x" },
+  "type": "module",
+  "engines": {
+    "node": "^22.12.0 || >=24.0.0"
+  },
   "scripts": {
-    "heroku-postbuild": "npm --prefix frontend install --include=dev --no-audit --no-fund && npm --prefix frontend run build"
+    "build": "vite build frontend --config frontend/vite.config.js",
+    "dev": "npm run build && wrangler pages dev",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "test": "npm run build && node --test tests/pages.test.js",
+    "deploy": "npm run build && wrangler pages deploy"
+  },
+  "dependencies": {
+    "hono": "^4.13.23",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.0",
+    "vite": "^8.4.0",
+    "wrangler": "^4.170.0"
   }
 }

@@ -14,7 +14,7 @@ Base path `/api`; JSON; protected requests authenticate using the HTTP-only `led
 | GET | `/expenses/{id}` | cookie | `ExpenseOutput` |
 | PUT | `/expenses/{id}` | complete `ExpenseInput` | updated `ExpenseOutput` |
 | DELETE | `/expenses/{id}` | cookie | `204` |
-| GET | `/dashboard?month=YYYY-MM` | cookie; optional month defaults current local server month | totals by category |
+| GET | `/dashboard?month=YYYY-MM` | cookie; optional month defaults current UTC month | totals by category |
 | GET | `/groups` | cookie | group list with members |
 | POST | `/groups` | `{name}` | `201 GroupOutput` |
 | GET | `/groups/{id}` | cookie | `GroupOutput` |
@@ -30,7 +30,7 @@ Base path `/api`; JSON; protected requests authenticate using the HTTP-only `led
 
 **Group split rule (Week 2 preview):** When an expense is assigned to a group, calculate equal split shares for the users who are currently members, sorting by numeric user ID. Integer remainder cents are assigned to the lowest IDs first. Editing an expense recomputes the split rows. The payer can edit/delete; group members may view. Only group owners may add existing registered members.
 
-**Errors:** 401 unauthenticated, 403 insufficient permission on an accessible group resource, 404 hidden or missing expense/group, 409 duplicate group member or email, 422 invalid input. API docs: `/docs`.
+**Errors:** 401 unauthenticated, 403 insufficient permission on an accessible group resource, 404 hidden or missing expense/group, 409 duplicate group member or email, 422 invalid input.
 
 ## Planned (not yet implemented)
 

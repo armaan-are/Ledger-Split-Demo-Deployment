@@ -11,18 +11,14 @@ This is the CSE 4095 Group Project. The proposal defines the team's workflow:
 
 ## Check a change
 
-From `backend/`, run `python -m pytest -q`. For database changes, apply migrations
-with `python -m alembic upgrade head` and check model drift with
-`python -m alembic check` against your local development database.
+From the repository root, run `npm ci` and `npm test`. The test suite builds
+the React frontend, applies D1 migrations to an isolated local database, and
+exercises the API through Wrangler. Manually check affected browser workflows,
+including two-account permissions for shared data.
 
-From `frontend/`, run `npm.cmd install` and `npm.cmd run build`. Manually check
-affected browser workflows, including two-account permissions for shared data.
-The GitHub Actions workflow also defines backend tests and the frontend build;
-its execution depends on the university GitHub server's Actions availability.
-
-Never commit real `.env` files, secrets, local databases, virtual environments,
-dependency folders, or generated frontend builds. Copy the checked-in
-`.env.example` when configuring a local environment.
+Never commit secrets, local databases, dependency folders, or generated
+frontend builds. Copy `.dev.vars.example` to `.dev.vars` for local development.
+The hosted app uses the Pages deployment steps in the README.
 
 ## Milestones
 

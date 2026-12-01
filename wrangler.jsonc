@@ -8,7 +8,7 @@
       "binding": "DB",
       "database_name": "ledgersplit",
       // This placeholder works locally. Replace it with your D1 ID before deployment.
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "database_id": "ef9e7c58-1c8f-491d-b2f6-cdd5cb3d5b74"
     }
   ]
 }

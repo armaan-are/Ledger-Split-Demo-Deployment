@@ -225,14 +225,6 @@ function App() {
       <section className="landing-intro" aria-labelledby="intro-heading">
         <h1 id="intro-heading">Share expenses.<br />Keep track.</h1>
         <p>Track what you spend and split bills with roommates. See your share down to the cent.</p>
-        <table className="example-ledger">
-          <caption>Example split</caption>
-          <tbody>
-            <tr><th scope="row">Groceries</th><td>{money(1001)}</td></tr>
-            <tr><th scope="row">Your share</th><td>{money(501)}</td></tr>
-            <tr><th scope="row">Jo’s share</th><td>{money(500)}</td></tr>
-          </tbody>
-        </table>
       </section>
 
       <section className="access" aria-labelledby="access-heading">
@@ -424,7 +416,6 @@ function App() {
         </section>
       </div>}
     </main>}
-    <footer className="site-footer"><span>LedgerSplit</span><span>CSE 4095</span></footer>
   </div>;
 }
 
